@@ -4,52 +4,71 @@
 
 # Undervisited Radar — Roblox Breakout Forecaster
 
-`main.py` (Python 3.13, stdlib only) reads one Roblox snapshot from
-`/input/<id>.in` and writes a ranked shortlist of the games under 25,000
-visits most likely to pass 100,000 visits within the next 30 days to
-`/output/<id>.out`. Entry for the
-[Undervisited Radar](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
-bounty on make.fun.
+Entry for the [Undervisited Radar](https://make.fun/bounty/u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4)
+bounty on make.fun. `main.py` (Python 3.13, standard library only)
+reads one snapshot of Roblox game records from `/input/<id>.in` and
+writes a ranked shortlist — at most ten game ids, all under 25,000
+lifetime visits — to `/output/<id>.out`, likeliest to pass 100,000
+visits within the next 30 days first. An empty list is a valid
+answer and is the right one for a week in which nothing breaks out.
 
-## Model
+## Approach
 
-For each eligible game, project its 30-day forward visits from its
-14-day trajectory, then rank by projected total over the visits still
-needed to reach 100,000:
+Every eligible game is scored by **forecast visits over the next
+30 days ÷ visits still needed to reach 100,000**, and only games
+clearing a week-calibrated threshold are picked. The list is cut
+at the threshold rather than padded to ten, because extra picks
+past the real breakout count only inflate the scoring denominator.
 
-- **Level**: median of the last 3 non-zero daily counts, after
-  spike-cleaning (a day over 4x the median of its neighbours is
-  replaced by that median — one-day spikes fade within days).
-- **Growth**: recency-weighted log slope (0.7 last-7-days + 0.3
-  last-14-days), shrunk toward 0 when few non-zero days exist.
-- **Staying power**: favorites/visits share and session length slow
-  the decay of growth (delta = 0.90 + 0.10 * stay).
-- **Forward multiplier**: sum of daily growth factors over 30 days.
-- **New launches** (≤ 5 days) get a small growth floor only while
-  still rising; a falling launch gets none. Games with ≤ 2 days of
-  history are halved (launch spikes fizzle most of the time).
-- **Week calibration**: the pick threshold on projected/needed falls
-  when the whole platform drifts up (viral week) and rises when it
-  drifts down; below a drift of −0.008 the bar jumps to 2.0, so a
-  week where nothing breaks out yields an empty list (which scores
-  1 there).
+The forecast combines:
 
-## Practice results (official checker, bar 0.4)
+- **Despiked level** — the 14-day daily series is cleaned left to
+  right: any day more than 3.2× the median of its ±6-day neighbours
+  (judged on the series cleaned so far) is replaced by that median,
+  so a multi-day burst is suppressed as a whole. The level is the
+  median of the last three non-zero days of the final week.
+- **Growth** — log-linear trend of daily visits, weighted 0.6
+  toward the last week and 0.4 toward the full fortnight, shrunk
+  toward zero when the history is short.
+- **Staying power** — favorites-per-visit share and average session
+  length set how slowly the daily growth factor decays back toward
+  1 across the 30-day projection (decay from 0.90 up to 1.0).
+- **Launch handling** — games ≤ 4 days old get a small growth floor
+  only while still rising, and none while falling; games with
+  ≤ 2 days of history have their forecast halved.
+- **Fading-burst penalty** — if the raw series peaked far above the
+  cleaned level in the last week and the final day has fallen well
+  below that peak, the forecast is cut to 30%.
 
-| example | kind | score |
-| ------- | ---- | ----- |
+The pick threshold moves with **platform drift** (the log trend of
+established games' combined daily visits): viral weeks lower the
+bar, quiet weeks raise it, and below a drift of −0.008 the bar
+jumps to 2.0 so a no-breakout week is answered with an empty list.
+
+Constants were fitted on the kit's twelve public practice
+snapshots. The program is deterministic (exact ties break by game
+id), uses no network and no clock.
+
+## Practice results (official checker)
+
+| case | kind | score |
+| ---- | ---- | ----- |
 | ex1 | brief example | 1.0000 (bar 1) |
 | p01–p03 | quiet | 0.6131 / 0.6131 / 0.7654 |
-| p04–p06 | normal | 0.5087 / 0.6367 / 0.4791 |
-| p07–p09 | viral | 0.4899 / 0.8669 / 0.6253 |
+| p04–p06 | normal | 0.5087 / 0.6367 / 0.5975 |
+| p07–p09 | viral | 0.6699 / 0.8669 / 0.7656 |
 | p10–p12 | no-breakout | 1.0000 / 1.0000 / 1.0000 |
 
-**12/12 practice snapshots pass at bar 0.4** (9 of them at 0.6 or
-above). Runtime ~50 ms per snapshot (limit 2,000 ms); output is
-byte-identical across runs.
+**13/13 public examples pass** (practice bar 0.4; weakest breakout
+week 0.5087; total score 10.037), with the three no-breakout weeks
+answered empty. All 13 snapshots together run in ~0.2 s locally
+(limit 2,000 ms per case), and repeated runs are byte-identical.
 
 ## Run locally
 
 ```sh
 MAKEFUN_INPUT_DIR=examples/input MAKEFUN_OUTPUT_DIR=out python3 main.py p01
 ```
+
+With no arguments, every `*.in` file in the input directory is
+answered.
